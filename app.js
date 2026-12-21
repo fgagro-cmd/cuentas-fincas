@@ -4,7 +4,7 @@
    los presupuestos y parámetros. Guarda una copia en el aparato para verla sin conexión.
    El código no lleva datos: todo llega de tu hoja de Google. */
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.4.0';
 
 /* ---------- Utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -65,7 +65,7 @@ let conn = { url: '', clave: '' };
 let datos = null;                       // lo último leído de la hoja
 let pend = { cambios: [], param: null }; // cambios hechos aquí y aún no guardados en la hoja
 let net = { running: false, lastError: '' };
-const ui = { tab: 'dashboard', camp: null, finca: '__all', modo: 'real', pcamp: null, pfinca: null, rmet: 'resultado', gmo: 'h' };
+const ui = { tab: 'dashboard', camp: null, finca: '__all', modo: 'real', pcamp: null, pfinca: null, rmet: 'resultado', gmo: 'h', abase: 'ant', acoste: 'completo', aun: 'eur' };
 let ultimoAjuste = null;               // { camp, fecha, items: [{ fincaId, concepto, previo }] } para «Deshacer»
 
 /* Derivados de los datos */
@@ -266,10 +266,10 @@ function ticks(min, max, n = 4) {
 }
 const tipAttr = (txt) => ` data-tip="${esc(txt)}"`;
 /* Líneas acumuladas por mes. series: [{ nombre, vals (null = sin dato), cls }] · ref: { v, txt } línea discontinua */
-function svgLineas(W, { etiquetas, series, ref, marca, fmt = eur0, ax = kE }) {
+function svgLineas(W, { etiquetas, series, ref, marca, fmt = eur0, ax = kE, topMin = 1 }) {
   const H = 200, L = 46, R = 12, T = 12, B = 26;
   const todos = series.flatMap((s) => s.vals.filter(ok)).concat(ref && ok(ref.v) ? [ref.v] : []);
-  const tk = ticks(Math.min(0, ...todos), Math.max(1, ...todos));
+  const tk = ticks(Math.min(0, ...todos), Math.max(topMin, ...todos));
   const y0 = tk[0], y1 = tk[tk.length - 1], n = etiquetas.length;
   const X = (i) => L + (n === 1 ? 0 : (i * (W - L - R)) / (n - 1)), Y = (v) => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
   let g = tk.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text class="ax" x="${L - 6}" y="${Y(v) + 3.5}" text-anchor="end">${ax(v)}</text>`).join('');
@@ -289,18 +289,19 @@ function svgLineas(W, { etiquetas, series, ref, marca, fmt = eur0, ax = kE }) {
   return `<svg class="viz" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
 }
 /* Barras verticales por categoría, una o varias series. fantasma: { i, vals[] } contorno del presupuesto */
-function svgBarras(W, { cats, series, fmt = eur0, fantasma, destacar, etiquetar }) {
+function svgBarras(W, { cats, series, fmt = eur0, fantasma, destacar, etiquetar, ax = kE, topMin = 1 }) {
   const H = 210, L = 46, R = 8, T = 16, B = 26;
   const todos = series.flatMap((s) => s.vals.filter(ok)).concat(fantasma ? fantasma.vals.filter(ok) : []);
-  const tk = ticks(Math.min(0, ...todos), Math.max(0, ...todos, 1));
+  const tk = ticks(Math.min(0, ...todos), Math.max(0, ...todos, topMin));
   const y0 = tk[0], y1 = tk[tk.length - 1];
   const Y = (v) => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
   const banda = (W - L - R) / cats.length, ns = series.length;
   const bw = Math.max(4, Math.min(34, (banda * 0.72 - (ns - 1) * 2) / ns));
-  let g = tk.map((v) => `<line class="grid${v === 0 ? ' zero' : ''}" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text class="ax" x="${L - 6}" y="${Y(v) + 3.5}" text-anchor="end">${kE(v)}</text>`).join('');
+  const cadaB = Math.max(1, Math.ceil(cats.length / Math.max(3, Math.floor((W - L - R) / 46))));
+  let g = tk.map((v) => `<line class="grid${v === 0 ? ' zero' : ''}" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text class="ax" x="${L - 6}" y="${Y(v) + 3.5}" text-anchor="end">${ax(v)}</text>`).join('');
   cats.forEach((c, ci) => {
     const x0 = L + ci * banda + (banda - (ns * bw + (ns - 1) * 2)) / 2;
-    g += `<text class="ax${destacar === ci ? ' strong' : ''}" x="${L + ci * banda + banda / 2}" y="${H - 8}" text-anchor="middle">${esc(c)}</text>`;
+    if (destacar === ci || ci % cadaB === 0) g += `<text class="ax${destacar === ci ? ' strong' : ''}" x="${L + ci * banda + banda / 2}" y="${H - 8}" text-anchor="middle">${esc(c)}</text>`;
     series.forEach((s, si) => {
       const v = s.vals[ci], x = x0 + si * (bw + 2);
       if (fantasma && fantasma.i === ci && ok(fantasma.vals[si])) {
@@ -319,7 +320,7 @@ function svgBarras(W, { cats, series, fmt = eur0, fantasma, destacar, etiquetar 
   return `<svg class="viz" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
 }
 /* Barras horizontales (ranking). filas: [{ nombre, v, sub, marcada }] */
-function svgRanking(W, filas, fmt) {
+function svgRanking(W, filas, fmt, posCls = 's1') {
   const fh = 30, H = filas.length * fh + 6, lw = Math.min(150, W * 0.36), vw = 74;
   const vals = filas.map((f) => f.v).filter(ok);
   const min = Math.min(0, ...vals), max = Math.max(0, ...vals, 0.0001);
@@ -330,7 +331,7 @@ function svgRanking(W, filas, fmt) {
     g += `<text class="ax rk${f.marcada ? ' strong' : ''}" x="0" y="${y + 18}">${esc(f.nombre.length > 22 ? f.nombre.slice(0, 21) + '…' : f.nombre)}</text>`;
     if (ok(f.v)) {
       const x = Math.min(X(0), X(f.v)), w = Math.max(2, Math.abs(X(f.v) - X(0)));
-      g += `<rect class="bar ${f.v < 0 ? 'negb' : 's1'}${f.marcada ? '' : ' soft'}" x="${x}" y="${y + 6}" width="${w}" height="16" rx="3"/>`;
+      g += `<rect class="bar ${f.v < 0 ? 'negb' : posCls}${f.marcada ? '' : ' soft'}" x="${x}" y="${y + 6}" width="${w}" height="16" rx="3"/>`;
       g += `<text class="ax val${f.v < 0 ? ' negt' : ''}" x="${W}" y="${y + 18}" text-anchor="end">${esc(fmt(f.v))}</text>`;
     } else g += `<text class="ax" x="${W}" y="${y + 18}" text-anchor="end">${esc(f.sub || 'sin datos')}</text>`;
     g += `<rect class="hit"${tipAttr(`${f.nombre}\n${ok(f.v) ? fmt(f.v) : f.sub || 'sin datos'}`)} x="0" y="${y}" width="${W}" height="${fh}"/>`;
@@ -522,7 +523,7 @@ function drawCharts() {
 }
 function headDashboard() { return kpis(realDe(ui.camp, ui.finca), `real ${ui.camp}`) + presLine(presDe(ui.camp, ui.finca), ui.camp); }
 let rsTimer;
-window.addEventListener('resize', () => { clearTimeout(rsTimer); rsTimer = setTimeout(() => { if (ui.tab === 'dashboard' || ui.tab === 'graficos') drawCharts(); }, 200); });
+window.addEventListener('resize', () => { clearTimeout(rsTimer); rsTimer = setTimeout(() => { if (ui.tab === 'dashboard' || ui.tab === 'graficos' || ui.tab === 'ahorro') drawCharts(); }, 200); });
 
 /* ---------- Pestaña: Gráficos (v1.3.0) ---------- */
 const kgTxt = (v) => nf(v, 0, 0) + ' kg';
@@ -612,6 +613,212 @@ function headGraficos() {
     <div class="k"><span>Tareas</span><strong>${eur0(g.tareas)}</strong></div>
     <div class="k"><span>Insumos</span><strong>${eur0(g.insumosTotal)}</strong></div>
     <div class="k"><span>€/h medio</span><strong>${g.horas > 0 ? nf(g.eurConHoras / g.horas, 2, 2) : '—'}</strong></div>
+  </div>`;
+}
+
+/* ---------- Pestaña: Ahorro (v1.4.0) ----------
+   Gasto de cultivo (sin arrendamiento ni recolección) frente a una base elegible, mes a mes y acumulado,
+   por partida, finca y tarea, en €, €/ha, €/kg o %. Si la campaña va en curso, la base se corta en la misma fecha. */
+const ABASE = { ant: 'anterior', media3: 'media de 3', mejor: 'la mejor' };
+const AUN = { eur: '€', ha: '€/ha', kg: '€/kg', pct: '%' };
+/* Superficie de la finca, o de la explotación: las fincas con líneas en esa campaña (y, si va en curso, también las de la anterior) */
+function haAhorro(c, fname) {
+  if (fname) { const f = FINCAS.find((x) => x.nombre === fname); return f && ok(f.ha) ? f.ha : null; }
+  const k = 'ha|' + c;
+  if (!memo.has(k)) {
+    const s = new Set(LINEAS.filter((l) => l.campana === c || (CU.enCursoAh(c, hoyISO()) && l.campana === c - 1)).map((l) => l.finca));
+    memo.set(k, sumOk([...s].map((n) => { const f = FINCAS.find((x) => x.nombre === n); return f ? f.ha : null; })));
+  }
+  return memo.get(k);
+}
+/* Kilos de la campaña: los reales; si va en curso, el presupuesto (o lo real de la anterior) hasta que la cosecha real lo supere */
+function kgAhorro(c, fname) {
+  const k = 'kg|' + c + '|' + (fname || '');
+  if (memo.has(k)) return memo.get(k);
+  const fs = fname ? FINCAS.filter((f) => f.nombre === fname) : FINCAS;
+  const enCurso = CU.enCursoAh(c, hoyISO());
+  let kg = 0, estimado = false, hay = false;
+  for (const f of fs) {
+    const r = realDe(c, f.id), real = r ? r.kg : 0;
+    if (!enCurso) { kg += real; hay = hay || real > 0; continue; }
+    const p = presDe(c, f.id), prev = realDe(c - 1, f.id);
+    const est = p && p.kg > 0 ? p.kg : prev && prev.kg > 0 ? prev.kg : 0;
+    if (est > real) { kg += est; estimado = true; } else kg += real;
+    hay = hay || kg > 0;
+  }
+  const res = { kg: hay ? kg : null, estimado };
+  memo.set(k, res);
+  return res;
+}
+function ahorroDe() {
+  const k = ['a', ui.camp, ui.finca, ui.abase, ui.acoste, ui.aun].join('|');
+  if (!memo.has(k)) memo.set(k, CU.ahorro(LINEAS, { camp: ui.camp, finca: ui.finca === '__all' ? null : nombreFinca(ui.finca), base: ui.abase, coste: ui.acoste, unidad: ui.aun, hoy: hoyISO(), haDe: haAhorro, kgDe: kgAhorro }));
+  return memo.get(k);
+}
+/* Formatos según la unidad: v = cifra (gasto), a = ahorro (positivo = gastas menos que la base) */
+function fmtU(v, un = ui.aun) {
+  if (!ok(v)) return '—';
+  if (un === 'ha') return nf(v, 0, 0) + ' €/ha';
+  if (un === 'kg') return nf(v, 3, 3) + ' €/kg';
+  return eur0(v);
+}
+function fmtA(a, un = ui.aun, corto = false) {
+  if (!ok(a)) return '—';
+  const s = a > 0.0005 ? '+' : a < -0.0005 ? '−' : '';
+  const x = Math.abs(a);
+  if (un === 'pct') return s + nf(x * 100, 0, x < 0.1 ? 1 : 0) + (corto ? '%' : ' %');
+  if (un === 'ha') return s + nf(x, 0, 0) + (corto ? '' : ' €/ha');
+  if (un === 'kg') return s + nf(x, 3, 3) + (corto ? '' : ' €/kg');
+  return s + nf(x, 0, 0) + (corto ? '' : ' €');
+}
+const clsA = (a) => (ok(a) ? (a > 0.0005 ? 'okt' : a < -0.0005 ? 'neg' : '') : '');
+const pctA = (p) => (ok(p) ? ` (${p >= 0 ? '+' : '−'}${nf(Math.abs(p) * 100, 0, 0)} %)` : '');
+function textoBase(r) {
+  if (!r.bases.length) return 'sin campaña base';
+  const lista = r.bases.length > 1 ? 'media de ' + r.bases.join(', ') : String(r.bases[0]);
+  const hasta = r.enCurso && r.corteBase[0] ? ` hasta el ${fmtDate(r.corteBase[r.corteBase.length - 1]).slice(0, 5)}` : '';
+  return lista + hasta;
+}
+let ahDrill = [];
+function renderAhorro() {
+  const c = ui.camp, id = ui.finca;
+  const aviso = avisoSinDatos();
+  if (!LINEAS.length) { $('#view').innerHTML = aviso; bindAviso(); return; }
+  const r = ahorroDe();
+  dashCharts = []; ahDrill = [];
+  const ch = (f) => { const idc = 'ch' + dashCharts.length; dashCharts.push({ id: idc, f }); return `<div class="chart" id="${idc}"></div>`; };
+  const sitio = esc(nombreFinca(id)) + ' · ' + c;
+  const un = ui.aun, unG = un === 'pct' ? 'eur' : un; // en % los gráficos de gasto van en euros
+  const kgI = un === 'kg' ? kgAhorro(c, id === '__all' ? null : nombreFinca(id)) : null;
+  const filtros = `
+    <div class="sel">
+      <select id="aCamp" aria-label="Campaña">${campOpts(c)}</select>
+      <select id="aFinca" aria-label="Finca">${fincaOpts(id, true)}</select>
+    </div>
+    <div class="sel even">
+      <select id="aBase" aria-label="Base de comparación">${Object.entries(ABASE).map(([k, t]) => `<option value="${k}" ${ui.abase === k ? 'selected' : ''}>Base: ${esc(t)}</option>`).join('')}</select>
+      <select id="aCoste" aria-label="Coste"><option value="completo" ${ui.acoste === 'completo' ? 'selected' : ''}>Coste completo</option><option value="pagos" ${ui.acoste === 'pagos' ? 'selected' : ''}>Solo pagos reales</option></select>
+    </div>
+    <div class="seg" id="aUn">${Object.entries(AUN).map(([k, t]) => `<button data-u="${k}" aria-pressed="${un === k}">${t}</button>`).join('')}</div>`;
+  if (!r.bases.length) {
+    $('#view').innerHTML = `${filtros}${aviso}<div class="empty">No hay ninguna campaña anterior a ${c} con gasto anotado en al menos 6 meses${id === '__all' ? '' : ' en ' + esc(nombreFinca(id))}: no hay base con la que comparar.</div>`;
+    bindAhorro(); return;
+  }
+  const notas = [];
+  notas.push(`Base: ${esc(textoBase(r))}${r.enCurso ? ` · ${c} hasta hoy` : ''}`);
+  if (ui.abase === 'mejor') notas.push(`elegida entre ${r.cand.join(', ')}`);
+  if (un === 'kg' && kgI) notas.push(kgI.estimado ? `kg de ${c} estimados (${nf(kgI.kg || 0)} kg, del presupuesto o de la campaña anterior)` : `kg reales de ${c}: ${nf(kgI.kg || 0)} kg`);
+  if (un === 'ha' || un === 'kg') { if (!r.okD) notas.push(un === 'ha' ? 'falta la superficie de alguna finca' : 'falta la cosecha de alguna campaña'); }
+  if (r.sinBase.length) notas.push(`${r.sinBase.map((f) => `${esc(f.nombre)} (${eur0(f.cur)})`).join(', ')} sin gasto en la base: suben el total`);
+  // 1 · Ahorro mes a mes
+  const et = r.meses.map((o) => etiquetaMes(c, o));
+  const iHoy = r.enCurso ? r.meses.indexOf(r.hoyOff) : -1;
+  const sBase = r.sBaseFull, sCur = r.sCur; // ya vienen en la unidad (en % van en euros)
+  const nB = r.meses.filter((m) => m <= r.finMes).length; // las barras llegan hasta hoy (o el último mes con datos)
+  const barras = r.mesAhorro.slice(0, nB).map((x) => (x ? (un === 'pct' ? (ok(x.pct) ? x.pct * 100 : null) : x.ahorro) : null));
+  const h = r.head;
+  const b1 = `<section class="vcard wide"><h3>Ahorro mes a mes</h3><p class="vsub">${sitio} · gasto de cultivo acumulado frente a la base</p>
+    <p class="vstat">${r.enCurso ? 'A la misma fecha' : 'Campaña completa'}: ${Math.abs(h.ahorroEur) < 0.5 ? '<span>igual que la base</span>' : `<span class="${clsA(h.ahorroEur)}">${h.ahorroEur > 0 ? 'ahorras' : 'gastas de más'} ${eur0(Math.abs(h.ahorroEur))}</span>${pctA(h.pctEur)}`} · ${eur0(r.curEur)} frente a ${eur0(r.baseEur)}${r.enCurso && ok(r.headFull) ? ` · la base acabó en ${eur0(r.headFull)}` : ''}</p>
+    ${ch((W) => svgLineas(W, { etiquetas: et, fmt: (v) => fmtU(v, unG), topMin: un === 'kg' ? 0.01 : 1, ax: un === 'kg' ? (v) => nf(v, 2, 2) : kE, series: [{ nombre: 'Base', vals: sBase, cls: 'sp' }, { nombre: String(c), vals: sCur, cls: 's1' }], marca: iHoy >= 0 && h ? { i: iHoy, v: un === 'pct' || un === 'eur' ? r.baseEur : h.base, cls: 'sp' } : null }))}
+    ${leyenda([['s1', `${c}${r.enCurso ? ' (hasta hoy)' : ''}`], ['sp', `Base (${r.bases.length > 1 ? 'media' : r.bases[0]})`]])}
+    <h4>Ahorro de cada mes${un === 'pct' ? ' (%)' : ''}</h4>
+    ${ch((W) => svgBarras(W, { cats: et.slice(0, nB), series: [{ nombre: 'Ahorro', vals: barras, cls: 'okb', signo: true }], fmt: (v) => (un === 'pct' ? fmtA(v / 100, 'pct') : fmtA(v, un)), destacar: iHoy >= 0 ? iHoy : undefined, topMin: un === 'kg' ? 0.001 : 1, ax: un === 'kg' ? (v) => nf(v, 3, 3) : un === 'pct' ? (v) => nf(v, 0, 0) + '%' : kE }))}
+    ${leyenda([['okb blk', 'Gastas menos que la base'], ['negb blk', 'Gastas más']])}
+    ${r.enCurso ? `<p class="small" style="margin:2px 0 0">El mes en curso se compara con la base hasta el mismo día.</p>` : ''}</section>`;
+  // 2 · Partida × mes
+  const mI = r.meses.map((m, i) => i).filter((i) => r.meses[i] <= r.finMes && (r.tabla.some((t) => t.meses[i] && (t.meses[i].cur || t.meses[i].base)) || r.meses[i] === r.hoyOff));
+  const celdaA = (x, drill) => {
+    const a = x ? (un === 'pct' ? x.pct : x.ahorro) : null;
+    const vacio = !x || (!x.cur && !x.base);
+    if (vacio) return '<td class="dim">·</td>';
+    const i = ahDrill.push(drill) - 1;
+    return `<td class="${clsA(un === 'pct' ? x.ahorroEur : a)}"><button class="cell" data-a="${i}">${fmtA(a, un, true)}</button></td>`;
+  };
+  const filasT = r.tabla.map((t) => `<tr><td class="lbl">${esc(t.label)}</td>${celdaA(t.total, { k: t.k, off: null })}${un === 'pct' ? '' : `<td class="var">${ok(t.total.pct) ? pctA(t.total.pct).replace(/[()]/g, '').trim() : ''}</td>`}${mI.map((i) => celdaA(t.meses[i], { k: t.k, off: r.meses[i] })).join('')}</tr>`).join('');
+  const totT = `<tr class="tot"><td class="lbl">Total cultivo</td>${celdaA(r.head, { k: null, off: null })}${un === 'pct' ? '' : `<td class="var">${ok(h.pct) ? pctA(h.pct).replace(/[()]/g, '').trim() : ''}</td>`}${mI.map((i) => celdaA(r.mesAhorro[i], { k: null, off: r.meses[i] })).join('')}</tr>`;
+  const b2 = `<section class="vcard wide"><h3>Ahorro por partida y mes</h3><p class="vsub">${sitio} · ${un === 'pct' ? '% sobre la base' : 'base − ' + c + ' en ' + AUN[un]}; verde = ahorro, rojo = gastas más. Toca una cifra para ver sus líneas.</p>
+    <div class="tbl-wrap flat"><table class="cr ah">
+      <thead><tr><th class="lbl">Partida</th><th>Ahorro<small>${r.enCurso ? 'a la fecha' : 'campaña'}</small></th>${un === 'pct' ? '' : '<th>%</th>'}${mI.map((i) => `<th${r.meses[i] === r.hoyOff ? ' class="hoy"' : ''}>${esc(et[i])}${r.meses[i] === r.hoyOff ? '<small>hasta hoy</small>' : ''}</th>`).join('')}</tr></thead>
+      <tbody>${filasT}${totT}</tbody></table></div></section>`;
+  // 3 · Fincas
+  let b3 = '';
+  if (id === '__all') {
+    const filasF = r.fincas.map((f) => ({ nombre: f.nombre, v: f.sinBase || f.sinDenom ? null : un === 'pct' ? (ok(f.pct) ? f.pct * 100 : null) : f.ahorro, sub: f.sinBase ? 'sin base' : f.sinDenom ? (un === 'ha' ? 'sin superficie' : 'sin cosecha') : 'sin datos', marcada: true }))
+      .sort((a, b) => (ok(a.v) ? (ok(b.v) ? b.v - a.v : -1) : ok(b.v) ? 1 : 0));
+    b3 = `<section class="vcard"><h3>Fincas</h3><p class="vsub">${c} · ahorro de cada finca frente a su base${un === 'pct' ? ' (%)' : ' en ' + AUN[un]}, de más a menos</p>
+      ${ch((W) => svgRanking(W, filasF, (v) => (un === 'pct' ? fmtA(v / 100, 'pct') : fmtA(v, un)), 'okb'))}
+      <table class="mini"><thead><tr><th></th><th>${c}</th><th>Base</th><th>Ahorro</th></tr></thead><tbody>
+        ${r.fincas.map((f) => `<tr><td>${esc(f.nombre)}</td><td>${eur0(f.curEur)}</td><td>${f.sinBase ? '—' : eur0(f.baseEur)}</td><td class="${clsA(f.ahorroEur)}">${f.sinBase ? '—' : fmtA(f.ahorroEur, 'eur')}</td></tr>`).join('')}
+      </tbody></table></section>`;
+  }
+  // 4 · Tareas
+  const b4 = `<section class="vcard"><h3>Tareas</h3><p class="vsub">${sitio} · horas y €/h frente a la base (sin recolección${ui.acoste === 'pagos' ? '; solo contratadas' : ''})</p>
+    ${r.tareas.length ? `<table class="mini tt"><thead><tr><th>Tarea</th><th>Horas<small>${c} / base</small></th><th>€/h<small>${c} / base</small></th><th>Ahorro</th></tr></thead><tbody>
+      ${r.tareas.map((t) => `<tr><td>${esc(t.tipo)}</td><td>${hTxt(t.hA)}<small>${hTxt(t.hB)}</small></td><td>${ok(t.pA) ? nf(t.pA, 2, 2) : '—'}<small>${ok(t.pB) ? nf(t.pB, 2, 2) : '—'}</small></td>
+        <td class="${clsA(t.ahorroEur)}">${fmtA(t.ahorroEur, 'eur')}<small>${[ok(t.efHoras) ? `horas ${fmtA(t.efHoras, 'eur')}` : '', ok(t.efPrecio) ? `€/h ${fmtA(t.efPrecio, 'eur')}` : ''].filter(Boolean).join(' · ') || '&nbsp;'}</small>${un === 'ha' && ok(t.haA) ? `<small>${nf(t.haA, 0, 0)} / ${nf(t.haB, 0, 0)} €/ha</small>` : ''}</td></tr>`).join('')}
+    </tbody></table>
+    <p class="small" style="margin:6px 0 0">«horas»: lo que ahorras (o pierdes) por hacer menos (o más) horas, al €/h de la base. «€/h»: por pagar la hora más barata (o más cara). La diferencia con el total son tareas anotadas sin horas.</p>` : '<p class="small">Sin tareas en este periodo.</p>'}</section>`;
+  // 5 · Aparte
+  const ap = r.aparte;
+  const b5 = `<section class="vcard"><h3>Fuera del análisis</h3><p class="vsub">Dependen de la cosecha y del contrato; solo para verlos (${r.enCurso ? 'a la misma fecha' : 'campaña completa'})</p>
+    <table class="mini"><thead><tr><th></th><th>${c}</th><th>Base</th></tr></thead><tbody>
+      <tr><td>Arrendamiento</td><td>${eur0(ap.arrendamiento.cur)}</td><td>${eur0(ap.arrendamiento.base || 0)}</td></tr>
+      <tr><td>Recolección</td><td>${eur0(ap.recoleccion.cur)}</td><td>${eur0(ap.recoleccion.base || 0)}</td></tr>
+    </tbody></table></section>`;
+  // 6 · Resumen
+  const itemTxt = (x) => `<li><div><b>${esc(x.label)}</b>${id === '__all' ? ` · ${esc(x.finca)}` : ''}</div><span class="${clsA(x.ahorro)}">${fmtA(x.ahorro, 'eur')}${pctA(x.pct)}</span><small>${eur0(x.cur)} frente a ${eur0(x.base)}</small></li>`;
+  const b6 = `<section class="vcard"><h3>Dónde ahorras y dónde te pasas</h3><p class="vsub">${id === '__all' ? 'Partida y finca' : 'Partida'}, en euros, ${r.enCurso ? 'a la misma fecha' : 'campaña completa'} (diferencias de 25 € o más)</p>
+    <h4>Mayores ahorros</h4>${r.top.ahorros.length ? `<ul class="toplist">${r.top.ahorros.map(itemTxt).join('')}</ul>` : '<p class="small">Ninguno todavía.</p>'}
+    <h4>Mayores excesos</h4>${r.top.excesos.length ? `<ul class="toplist">${r.top.excesos.map(itemTxt).join('')}</ul>` : '<p class="small">Ninguno.</p>'}</section>`;
+  $('#view').innerHTML = `
+    ${filtros}
+    ${aviso}
+    <p class="meta">${notas.join(' · ')}</p>
+    <div class="dgrid">${b1}${b2}${b6}${b3}${b4}${b5}</div>
+    <p class="legend">Gasto de cultivo = gastos y tareas sin arrendamiento ni recolección. Ahorro = base − ${c}: positivo (verde) si gastas menos. ${ui.acoste === 'pagos' ? 'Solo pagos reales: sin tus horas ni tu maquinaria.' : `Coste completo: con tu mano de obra (${nf(PARAM.moEurH, 0, 2)} €/h) y tu maquinaria.`} En €/ha y €/kg cada campaña se divide por su superficie o su cosecha.</p>
+    <div id="vizTip" class="viztip" hidden></div>`;
+  drawCharts();
+  bindAhorro();
+  $('#view .tbl-wrap').onclick = onDrillAhorro;
+  bindTips();
+}
+function bindAhorro() {
+  $('#aCamp').onchange = (e) => { ui.camp = Number(e.target.value); saveUi(); renderAll(); };
+  $('#aFinca').onchange = (e) => { ui.finca = e.target.value; saveUi(); renderAll(); };
+  $('#aBase').onchange = (e) => { ui.abase = e.target.value; saveUi(); renderAll(); };
+  $('#aCoste').onchange = (e) => { ui.acoste = e.target.value; saveUi(); renderAll(); };
+  $('#aUn').onclick = (e) => { const b = e.target.closest('[data-u]'); if (b) { ui.aun = b.dataset.u; saveUi(); renderAll(); } };
+  bindAviso();
+}
+/* Detalle de una cifra del ahorro: líneas de la campaña y de la base */
+function onDrillAhorro(e) {
+  const b = e.target.closest('button.cell[data-a]'); if (!b) return;
+  const d = ahDrill[Number(b.dataset.a)]; if (!d) return;
+  const r = ahorroDe(), c = r.camp, fname = r.finca;
+  const lab = d.k ? (CU.PARTIDAS.find((p) => p.k === d.k) || {}).label : 'Gasto de cultivo';
+  const mesTxt = d.off != null ? ' · ' + etiquetaMes(c, d.off) : '';
+  const grupos = [{ camp: c, hasta: r.corte, off: d.off }].concat(r.bases.map((bb, i) => ({ camp: bb, hasta: r.corteBase[i], off: d.off })));
+  const max = 200;
+  const html = grupos.map((g, gi) => {
+    const ls = CU.lineasAhorro(LINEAS, g.camp, fname, ui.acoste, g.hasta, d.k, g.off).sort((x, y) => y.fecha.localeCompare(x.fecha));
+    const tot = ls.reduce((t, l) => t + l.importe, 0);
+    return `<h3>${gi === 0 ? 'Campaña ' + g.camp : 'Base ' + g.camp}${g.off != null ? ' · ' + etiquetaMes(g.camp, g.off) : ''}${g.hasta ? ` <span class="small">hasta el ${fmtDate(g.hasta)}</span>` : ''}</h3>
+      <div class="box"><div><span>${ls.length} líneas</span><b>${eur(tot)}</b></div></div>
+      ${ls.length ? `<ul class="list lines">${ls.slice(0, max).map((l) => `<li><div class="row"><div class="main"><div class="name">${esc(l.desc)}</div><div class="sub">${fmtDate(l.fecha)} · ${esc(l.finca)} · ${esc(l.tipo)}${l.tipo2 ? ' · ' + esc(l.tipo2) : ''}</div></div><div class="side"><div class="big">${eur(l.importe)}</div><div class="sub">${nf(l.cantidad, 0, 3)} × ${nf(l.precio, 2, 4)}</div></div></div></li>`).join('')}</ul>` : ''}
+      ${ls.length > max ? `<p class="small">Se muestran las ${max} más recientes de ${ls.length}.</p>` : ''}`;
+  }).join('');
+  openSheet(`${lab}${mesTxt}`, `<p class="small" style="margin-top:0">${esc(nombreFinca(ui.finca))} · ${ui.acoste === 'pagos' ? 'solo pagos reales' : 'coste completo'}</p>${html}`);
+}
+function headAhorro() {
+  const r = ahorroDe(), h = r.head, un = ui.aun;
+  if (!r.bases.length) return `<div class="kpis"><div class="k hero"><span>Ahorro · ${ui.camp}</span><strong>—</strong></div></div>`;
+  const ha = haAhorro(ui.camp, r.finca);
+  const heroV = un === 'pct' ? fmtA(h.pct, 'pct') : un === 'eur' ? fmtA(h.ahorroEur, 'eur') : fmtA(h.ahorro, un);
+  return `<div class="kpis">
+    <div class="k hero"><span>${((un === 'ha' || un === 'kg') && ok(h.ahorro) ? h.ahorro : h.ahorroEur) >= 0 ? 'Ahorro' : 'Gasto de más'}${r.enCurso ? ' a la fecha' : ''} · ${ui.camp}</span><strong class="${(un === 'ha' || un === 'kg' ? h.ahorro : h.ahorroEur) < 0 ? 'neg' : ''}">${heroV}${un !== 'pct' && ok(h.pct) ? `<small>${pctA(h.pct).replace(/[()]/g, '')}</small>` : ''}</strong></div>
+    <div class="k"><span>Gasto de cultivo</span><strong>${eur0(r.curEur)}</strong></div>
+    <div class="k"><span>Base ${r.bases.length > 1 ? '(media)' : r.bases[0]}</span><strong>${eur0(r.baseEur)}</strong></div>
+    <div class="k"><span>€/ha ${ui.camp}</span><strong>${ha > 0 ? nf(r.curEur / ha, 0, 0) : '—'}</strong></div>
   </div>`;
 }
 
@@ -1007,6 +1214,7 @@ function drawFincas(box) {
 /* ---------- Render general ---------- */
 const TABS = {
   dashboard: { title: 'Dashboard', head: headDashboard, render: renderDashboard },
+  ahorro: { title: 'Ahorro', head: headAhorro, render: renderAhorro },
   graficos: { title: 'Gráficos', head: headGraficos, render: renderGraficos },
   resultados: { title: 'Cuenta de resultados', head: headResultados, render: renderResultados },
   fincas: { title: 'Comparar fincas', head: headFincas, render: renderFincas },
@@ -1020,7 +1228,7 @@ function renderAll() {
   renderStatus();
   t.render();
 }
-function saveUi() { save('ui', { v: 2, tab: ui.tab, camp: ui.camp, finca: ui.finca, modo: ui.modo, pcamp: ui.pcamp, pfinca: ui.pfinca, rmet: ui.rmet, gmo: ui.gmo }); }
+function saveUi() { save('ui', { v: 2, tab: ui.tab, camp: ui.camp, finca: ui.finca, modo: ui.modo, pcamp: ui.pcamp, pfinca: ui.pfinca, rmet: ui.rmet, gmo: ui.gmo, abase: ui.abase, acoste: ui.acoste, aun: ui.aun }); }
 
 async function init() {
   document.querySelectorAll('.tab').forEach((b) => b.onclick = () => { ui.tab = b.dataset.tab; saveUi(); window.scrollTo(0, 0); renderAll(); });
@@ -1035,6 +1243,9 @@ async function init() {
     if (!u || u.v !== 2) ui.tab = 'dashboard'; // v1.2.0: la primera vez se abre en el Dashboard nuevo
     if (!TABS[ui.tab]) ui.tab = 'dashboard';
     if (aj && Array.isArray(aj.items)) ultimoAjuste = aj;
+    if (!ABASE[ui.abase]) ui.abase = 'ant';
+    if (!['completo', 'pagos'].includes(ui.acoste)) ui.acoste = 'completo';
+    if (!AUN[ui.aun]) ui.aun = 'eur';
   } catch (_) { toast('Este navegador no deja guardar datos: no funcionará sin conexión', true); }
   build();
   renderAll();

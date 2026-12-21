@@ -60,7 +60,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
   max-width: 1100px; margin: 0 auto;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(6, 1fr);
   background: var(--card); border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
 }
@@ -141,7 +141,7 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .fld { display: block; margin: 0 0 14px; border: 0; padding: 0; }
 .fld > span { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.grid3 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.grid3 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
 .opt { border: 1.5px solid var(--line); background: var(--card); border-radius: 12px; min-height: 46px; padding: 6px 10px; text-align: left; display: flex; align-items: center; gap: 8px; }
 .opt b { background: var(--chip); border-radius: 6px; padding: 1px 6px; font-size: 12.5px; }
 .opt[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-soft); font-weight: 600; }
@@ -320,3 +320,25 @@ table.mini td:first-child, table.mini th:first-child { text-align: left; }
 table.mini td .sw { margin-right: 6px; vertical-align: 0; }
 @media (max-width: 560px) { .tab { font-size: 10.5px; } }
 svg.viz text.rk.rp { font-size: 12.5px; }
+
+/* ---------- v1.4.0: Ahorro ---------- */
+:root { --ok: #1b8a4c; }
+@media (prefers-color-scheme: dark) { :root { --ok: #4cc07c; } }
+.okt, table.cr td.okt { color: var(--ok); }
+svg.viz .bar.okb { fill: var(--ok); }
+.sw.okb { background: var(--ok); } .sw.negb { background: var(--danger); }
+.sel.even { grid-template-columns: 1.5fr 1fr; }
+.tbl-wrap.flat { box-shadow: none; border-radius: 0; margin: 0 -14px; }
+table.cr.ah th.lbl, table.cr.ah td.lbl { min-width: 118px; }
+table.cr.ah th.hoy { color: var(--brand); }
+table.cr.ah td.dim { color: var(--line); }
+table.cr.ah td.okt button.cell, table.cr.ah td.neg button.cell { color: inherit; }
+table.mini.tt td small, table.mini.tt th small { display: block; color: var(--muted); font-size: 11.5px; font-weight: 400; }
+table.mini.tt td { vertical-align: top; white-space: normal; }
+table.mini.tt td:first-child { white-space: nowrap; }
+.toplist { list-style: none; margin: 0 0 4px; padding: 0; display: grid; gap: 6px; }
+.toplist li { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; font-size: 14px; border-top: 1px solid var(--line); padding-top: 6px; }
+.toplist li span { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.toplist li small { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
+.kpis .hero strong small { font-size: 14px; }
+@media (max-width: 560px) { .tab { font-size: 10px; } .tab svg { width: 20px; height: 20px; } .sel.even { grid-template-columns: 1fr 0.9fr; } .sel.even select { font-size: 14px; padding: 0 26px 0 10px; } }

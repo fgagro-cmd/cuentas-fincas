@@ -330,6 +330,210 @@
     return { n: L.length, tareasEur, tareasH, mo, insumos, meses, sinHoras, horas, eurConHoras, tareas, insumosTotal: totInsumos };
   }
 
-  const api = { SECCIONES, FILAS, ENTRADAS, BASES, FILTRO, real, presupuesto, sumar, variacion, arrendamientoEstimado, lineasConcepto, r2, ajusteReal, aplicarAjuste, arrendamientoTras, ritmo, campanaAbierta, graficos };
+  /* ---------- Ahorro (v1.4.0) ----------
+     Compara el gasto de cultivo (sin arrendamiento ni recolección) de una campaña con una base:
+     la campaña anterior, la media de las 3 anteriores o la mejor (menor gasto de cultivo por ha).
+     Mes a mes y acumulado; si la campaña va en curso, la base se corta en «la misma fecha»
+     (mismo día y mes, tantos años antes como campañas de diferencia).
+     coste: 'completo' (con mano de obra propia y maquinaria) | 'pagos' (sin tareas propias: solo lo pagado).
+     Meses: desplazamiento respecto a enero del año de la campaña (−2 = noviembre del año anterior). */
+  const PARTIDAS = [
+    { k: 'fertilizantes', label: 'Fertilizantes' },
+    { k: 'fitosanitarios', label: 'Fitosanitarios' },
+    { k: 'agua', label: 'Agua de riego' },
+    { k: 'seguro', label: 'Seguro' },
+    { k: 'resto', label: 'Resto de insumos' },
+    { k: 'tratamientos', label: 'Tratamientos' },
+    { k: 'poda', label: 'Poda' },
+    { k: 'desbroce', label: 'Desbroce y labrar' },
+    { k: 'otras_tareas', label: 'Otras tareas' },
+    { k: 'otros_gastos', label: 'Otros gastos' },
+    { k: 'sin_clasificar', label: 'Sin clasificar' },
+  ];
+  const PARTIDAS_K = PARTIDAS.map((p) => p.k).filter((k) => FILTRO[k]);
+  const partidaDe = (l) => PARTIDAS_K.find((k) => FILTRO[k](l)) || 'sin_clasificar';
+  const ES_PROPIA = (l) => l.categoria === 'Tarea' && (l.tipo2 === 'Con maquinaria' || l.tipo2 === 'Sin maquinaria');
+  const OFF_MIN = -2, OFF_MAX = 11; // de noviembre del año anterior a diciembre (lo más tardío se suma a diciembre)
+  const offDe = (fecha, c) => Math.max(OFF_MIN, Math.min(OFF_MAX, mesDe(fecha) - c * 12));
+  const desplazar = (iso, anos) => (Number(iso.slice(0, 4)) + anos) + iso.slice(4, 10);
+  const enCursoAh = (c, hoy) => hoy >= (c - 1) + '-11-01' && hoy <= c + '-10-31';
+  /* ¿La línea entra en el ahorro? Devuelve 'cultivo', 'arrendamiento', 'recoleccion' o null. */
+  function claseAhorro(l, coste) {
+    if (coste === 'pagos' && ES_PROPIA(l)) return null;
+    if (l.categoria === 'Gasto') return l.tipo === 'Arrendamiento' ? 'arrendamiento' : 'cultivo';
+    if (l.categoria === 'Tarea') return l.tipo === 'Recolección' ? 'recoleccion' : 'cultivo';
+    return null;
+  }
+  function agregarAhorro(lineas, c, finca, coste, hasta) {
+    const A = { tot: 0, mes: new Map(), part: {}, partMes: new Map(), fincas: new Map(), tareas: new Map(), aparte: { arrendamiento: 0, recoleccion: 0 }, meses: new Set(), conLineas: new Set() };
+    for (const l of lineas) {
+      if (l.campana !== c || (finca != null && l.finca !== finca) || !l.fecha) continue;
+      if (hasta && l.fecha > hasta) continue;
+      A.conLineas.add(l.finca);
+      const cl = claseAhorro(l, coste);
+      if (!cl) continue;
+      if (cl !== 'cultivo') { A.aparte[cl] += l.importe; continue; }
+      const off = offDe(l.fecha, c), p = partidaDe(l);
+      A.tot += l.importe; A.meses.add(off);
+      A.mes.set(off, (A.mes.get(off) || 0) + l.importe);
+      A.part[p] = (A.part[p] || 0) + l.importe;
+      const pm = A.partMes.get(p) || A.partMes.set(p, new Map()).get(p);
+      pm.set(off, (pm.get(off) || 0) + l.importe);
+      const f = A.fincas.get(l.finca) || A.fincas.set(l.finca, { tot: 0, part: {} }).get(l.finca);
+      f.tot += l.importe; f.part[p] = (f.part[p] || 0) + l.importe;
+      if (l.categoria === 'Tarea') {
+        const t = A.tareas.get(l.tipo || 'Sin tipo') || A.tareas.set(l.tipo || 'Sin tipo', { h: 0, eur: 0, eurH: 0 }).get(l.tipo || 'Sin tipo');
+        t.eur += l.importe;
+        if (l.cantidad) { t.h += l.cantidad; t.eurH += l.importe; }
+      }
+    }
+    return A;
+  }
+  /* Campañas que sirven de base: anteriores, con gasto de cultivo anotado en al menos 6 meses distintos
+     (las de 2021-2022 del Excel solo tienen unas pocas líneas y no son comparables). */
+  function candidatasBase(lineas, c, finca, coste) {
+    const cs = [...new Set(lineas.map((l) => l.campana))].filter((x) => x < c).sort((a, b) => b - a);
+    return cs.filter((b) => agregarAhorro(lineas, b, finca, coste, null).meses.size >= 6);
+  }
+  /* opts: { camp, finca (nombre o null), base: 'ant' | 'media3' | 'mejor', coste, unidad: 'eur' | 'ha' | 'kg' | 'pct', hoy,
+             haDe(c, finca) → ha o null, kgDe(c, finca) → { kg, estimado } } */
+  function ahorro(lineas, o) {
+    const c = o.camp, finca = o.finca ?? null, coste = o.coste || 'completo', unidad = o.unidad || 'eur';
+    const cand = candidatasBase(lineas, c, finca, coste);
+    const haDe = o.haDe || (() => null), kgDe = o.kgDe || (() => ({ kg: null }));
+    const denom = (cc, f) => {
+      if (unidad === 'ha') { const h = haDe(cc, f); return h > 0 ? h : null; }
+      if (unidad === 'kg') { const k = kgDe(cc, f); return k && k.kg > 0 ? k.kg : null; }
+      return 1;
+    };
+    let bases = [];
+    const fullB = new Map();
+    const full = (b) => fullB.get(b) || fullB.set(b, agregarAhorro(lineas, b, finca, coste, null)).get(b);
+    if (o.base === 'media3') bases = cand.slice(0, 3);
+    else if (o.base === 'mejor') {
+      let best = null, bestV = Infinity;
+      for (const b of cand) {
+        const h = haDe(b, finca), v = h > 0 ? full(b).tot / h : full(b).tot;
+        if (v < bestV) { bestV = v; best = b; }
+      }
+      if (best != null) bases = [best];
+    } else if (cand.includes(c - 1)) bases = [c - 1];
+    else if (cand.length) bases = [cand[0]];
+    const enCurso = enCursoAh(c, o.hoy);
+    const corte = (cc) => (enCurso ? desplazar(o.hoy, cc - c) : null);
+    const cur = agregarAhorro(lineas, c, finca, coste, corte(c));
+    const bCut = bases.map((b) => agregarAhorro(lineas, b, finca, coste, corte(b)));
+    const bFull = bases.map(full);
+    const dC = denom(c, finca), dB = bases.map((b) => denom(b, finca));
+    const okD = dC != null && dB.every((d) => d != null);
+    // Valor de la base para una cifra: media de cada campaña base en la unidad elegida
+    const vBase = (get, lista = bCut) => (bases.length ? lista.reduce((t, A, i) => t + get(A) / (unidad === 'pct' ? 1 : dB[i] || NaN), 0) / bases.length : null);
+    const vCur = (get) => get(cur) / (unidad === 'pct' ? 1 : dC || NaN);
+    const vBaseEur = (get, lista = bCut) => (bases.length ? lista.reduce((t, A) => t + get(A), 0) / bases.length : null);
+    // En % se compara en euros y el ahorro se da en %; en el resto, ahorro = base − actual en la unidad
+    const cmp = (get, lista = bCut) => {
+      const ce = get(cur), be = vBaseEur(get, lista);
+      const ahorroEur = be != null ? be - ce : null, pctEur = be ? (be - ce) / be : null;
+      if (unidad === 'pct') return { cur: ce, base: be, ahorro: pctEur, ahorroEur, pct: pctEur, pctEur };
+      if (!okD) return { cur: null, base: null, ahorro: null, ahorroEur, pct: null, pctEur };
+      const cu = vCur(get), ba = vBase(get, lista);
+      // En €/ha y €/kg el % se calcula en esa unidad (cada campaña con su superficie o su cosecha)
+      return { cur: cu, base: ba, ahorro: ba != null ? ba - cu : null, ahorroEur, pct: ba ? (ba - cu) / ba : null, pctEur };
+    };
+    const head = cmp((A) => A.tot);
+    const headFull = bases.length ? vBaseEur((A) => A.tot, bFull) : null;
+    // Meses: desde noviembre (o antes, si hay datos) hasta el último mes con datos o hasta hoy
+    const hoyOff = enCurso ? Math.max(OFF_MIN, Math.min(OFF_MAX, mesDe(o.hoy) - c * 12)) : null;
+    const offs = [...cur.meses, ...bFull.flatMap((A) => [...A.meses])];
+    const a = Math.min(OFF_MIN, ...offs), z = Math.max(9, hoyOff ?? -99, ...offs);
+    const meses = []; for (let x = a; x <= z; x++) meses.push(x);
+    const finMes = hoyOff ?? Math.max(...[...cur.meses, a]);
+    const mesG = (off, p) => (A) => (p ? (A.partMes.get(p)?.get(off) || 0) : (A.mes.get(off) || 0));
+    // Acumulados en la unidad (en % se dibujan en euros)
+    const acum = (A, d) => { let s = 0; return meses.map((m) => (s += (A.mes.get(m) || 0)) / (unidad === 'pct' || unidad === 'eur' ? 1 : d || NaN)); };
+    const sCur = acum(cur, dC).map((v, i) => (meses[i] <= finMes ? v : null));
+    const sBaseFull = bases.length ? meses.map((_, i) => bFull.reduce((t, A, j) => t + acum(A, dB[j])[i], 0) / bases.length) : null;
+    const mesAhorro = meses.map((m) => (m <= finMes && bases.length ? cmp(mesG(m)) : null));
+    // Tabla partida × mes
+    const partes = new Set([...Object.keys(cur.part), ...bCut.flatMap((A) => Object.keys(A.part))]);
+    const tabla = PARTIDAS.filter((p) => partes.has(p.k)).map((p) => ({
+      k: p.k, label: p.label,
+      total: cmp((A) => A.part[p.k] || 0),
+      meses: meses.map((m) => (m <= finMes && bases.length ? cmp(mesG(m, p.k)) : null)),
+    }));
+    // Fincas (solo en la explotación completa): cada finca contra la media de las bases en que tuvo gasto
+    let fincas = [];
+    if (finca == null) {
+      const nombres = new Set([...cur.fincas.keys(), ...bCut.flatMap((A) => [...A.fincas.keys()])]);
+      fincas = [...nombres].map((n) => {
+        const idx = bases.map((b, i) => i).filter((i) => bFull[i].fincas.has(n));
+        const ce = cur.fincas.get(n)?.tot || 0;
+        if (!idx.length) return { nombre: n, cur: ce, curEur: ce, sinBase: true };
+        const be = idx.reduce((t, i) => t + (bCut[i].fincas.get(n)?.tot || 0), 0) / idx.length;
+        let cu = ce, ba = be, ah;
+        if (unidad === 'ha' || unidad === 'kg') {
+          const d = unidad === 'ha' ? (x) => haDe(x, n) : (x) => kgDe(x, n)?.kg;
+          const dc = d(c), dbs = idx.map((i) => d(bases[i]));
+          if (!(dc > 0) || dbs.some((x) => !(x > 0))) return { nombre: n, cur: null, base: null, ahorro: null, curEur: ce, baseEur: be, ahorroEur: be - ce, pct: null, pctEur: be ? (be - ce) / be : null, sinDenom: true };
+          cu = ce / dc; ba = idx.reduce((t, i, j) => t + (bCut[i].fincas.get(n)?.tot || 0) / dbs[j], 0) / idx.length;
+        }
+        const pctEur = be ? (be - ce) / be : null;
+        ah = unidad === 'pct' ? pctEur : ba - cu;
+        return { nombre: n, cur: cu, base: ba, ahorro: ah, curEur: ce, baseEur: be, ahorroEur: be - ce, pct: unidad === 'ha' || unidad === 'kg' ? (ba ? (ba - cu) / ba : null) : pctEur, pctEur };
+      });
+    }
+    // Tareas: ahorro por horas y por precio de la hora (sin recolección)
+    const tipos = new Set([...cur.tareas.keys(), ...bCut.flatMap((A) => [...A.tareas.keys()])]);
+    const tareas = bases.length ? [...tipos].map((t) => {
+      const g = (A) => A.tareas.get(t) || { h: 0, eur: 0, eurH: 0 };
+      const ca = g(cur), n = bases.length;
+      const hB = bCut.reduce((s, A) => s + g(A).h, 0) / n, eB = bCut.reduce((s, A) => s + g(A).eur, 0) / n, eHB = bCut.reduce((s, A) => s + g(A).eurH, 0) / n;
+      const pA = ca.h > 0 ? ca.eurH / ca.h : null, pB = hB > 0 ? eHB / hB : null;
+      const ahorroEur = eB - ca.eur;
+      const efHoras = pB != null ? (hB - ca.h) * pB : null;               // menos horas que la base, al €/h de la base
+      const efPrecio = pA != null && pB != null ? (pB - pA) * ca.h : null; // €/h más bajo, en las horas de ahora
+      const conHa = unidad === 'ha' && okD;
+      return { tipo: t, hA: ca.h, hB, pA, pB, eurA: ca.eur, eurB: eB, ahorroEur, efHoras, efPrecio, pct: eB ? ahorroEur / eB : null,
+        haA: conHa ? ca.eur / dC : null, haB: conHa ? bCut.reduce((s, A, i) => s + g(A).eur / dB[i], 0) / n : null };
+    }).sort((x, y) => Math.abs(y.ahorroEur) - Math.abs(x.ahorroEur)) : [];
+    // Aparte: arrendamiento y recolección (solo para verlos)
+    const aparte = {};
+    for (const k of ['arrendamiento', 'recoleccion']) aparte[k] = { cur: cur.aparte[k], base: bases.length ? bCut.reduce((t, A) => t + A.aparte[k], 0) / bases.length : null };
+    // Resumen: mayores ahorros y excesos (finca × partida en la explotación; partida en una finca), en euros
+    const items = [];
+    if (bases.length) {
+      if (finca == null) {
+        const nombres = new Set([...cur.fincas.keys(), ...bCut.flatMap((A) => [...A.fincas.keys()])]);
+        for (const n of nombres) {
+          const idx = bases.map((b, i) => i).filter((i) => bFull[i].fincas.has(n));
+          if (!idx.length) continue;
+          for (const p of PARTIDAS) {
+            const ce = cur.fincas.get(n)?.part[p.k] || 0;
+            const be = idx.reduce((t, i) => t + (bCut[i].fincas.get(n)?.part[p.k] || 0), 0) / idx.length;
+            if (ce || be) items.push({ finca: n, k: p.k, label: p.label, cur: ce, base: be, ahorro: be - ce, pct: be ? (be - ce) / be : null });
+          }
+        }
+      } else for (const r of tabla) {
+        const ce = cur.part[r.k] || 0, be = vBaseEur((A) => A.part[r.k] || 0);
+        items.push({ finca, k: r.k, label: r.label, cur: ce, base: be, ahorro: be - ce, pct: be ? (be - ce) / be : null });
+      }
+    }
+    const UMBRAL = 25;
+    const top = {
+      ahorros: items.filter((x) => x.ahorro >= UMBRAL).sort((x, y) => y.ahorro - x.ahorro).slice(0, 3),
+      excesos: items.filter((x) => x.ahorro <= -UMBRAL).sort((x, y) => x.ahorro - y.ahorro).slice(0, 3),
+    };
+    // Fincas con gasto ahora pero sin gasto en ninguna campaña base: suben el total sin tener con qué compararse
+    const sinBase = finca == null ? fincas.filter((f) => f.sinBase && f.curEur > 0).map((f) => ({ nombre: f.nombre, cur: f.curEur })) : [];
+    return { camp: c, finca, coste, unidad, cand, bases, enCurso, sinBase, corte: enCurso ? o.hoy : null, corteBase: bases.map(corte), okD,
+      head, headFull, curEur: cur.tot, baseEur: vBaseEur((A) => A.tot), meses, hoyOff, finMes, sCur, sBaseFull, mesAhorro, tabla, fincas, tareas, aparte, top };
+  }
+  /* Líneas que forman una cifra del ahorro (para el detalle al tocarla). partida y off pueden ser null (todas). */
+  function lineasAhorro(lineas, c, finca, coste, hasta, partida, off) {
+    return lineas.filter((l) => l.campana === c && (finca == null || l.finca === finca) && l.fecha && (!hasta || l.fecha <= hasta)
+      && claseAhorro(l, coste) === 'cultivo' && (partida == null || partidaDe(l) === partida) && (off == null || offDe(l.fecha, c) === off));
+  }
+
+  const api = { SECCIONES, FILAS, ENTRADAS, BASES, FILTRO, real, presupuesto, sumar, variacion, arrendamientoEstimado, lineasConcepto, r2, ajusteReal, aplicarAjuste, arrendamientoTras, ritmo, campanaAbierta, graficos, PARTIDAS, partidaDe, ahorro, lineasAhorro, enCursoAh, desplazar };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CU = api;
 })(typeof window !== 'undefined' ? window : globalThis);
