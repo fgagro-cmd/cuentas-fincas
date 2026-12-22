@@ -4,7 +4,7 @@
    los presupuestos y parámetros. Guarda una copia en el aparato para verla sin conexión.
    El código no lleva datos: todo llega de tu hoja de Google. */
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 
 /* ---------- Utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -755,9 +755,9 @@ function renderAhorro() {
   const b4 = `<section class="vcard"><h3>Tareas</h3><p class="vsub">${sitio} · horas y €/h frente a la base (sin recolección${ui.acoste === 'pagos' ? '; solo contratadas' : ''})</p>
     ${r.tareas.length ? `<table class="mini tt"><thead><tr><th>Tarea</th><th>Horas<small>${c} / base</small></th><th>€/h<small>${c} / base</small></th><th>Ahorro</th></tr></thead><tbody>
       ${r.tareas.map((t) => `<tr><td>${esc(t.tipo)}</td><td>${hTxt(t.hA)}<small>${hTxt(t.hB)}</small></td><td>${ok(t.pA) ? nf(t.pA, 2, 2) : '—'}<small>${ok(t.pB) ? nf(t.pB, 2, 2) : '—'}</small></td>
-        <td class="${clsA(t.ahorroEur)}">${fmtA(t.ahorroEur, 'eur')}<small>${[ok(t.efHoras) ? `horas ${fmtA(t.efHoras, 'eur')}` : '', ok(t.efPrecio) ? `€/h ${fmtA(t.efPrecio, 'eur')}` : ''].filter(Boolean).join(' · ') || '&nbsp;'}</small>${un === 'ha' && ok(t.haA) ? `<small>${nf(t.haA, 0, 0)} / ${nf(t.haB, 0, 0)} €/ha</small>` : ''}</td></tr>`).join('')}
+        <td class="${clsA(t.ahorroEur)}">${fmtA(t.ahorroEur, 'eur')}<small>${t.parcial ? 'horas incompletas' : [ok(t.efHoras) ? `horas ${fmtA(t.efHoras, 'eur')}` : '', ok(t.efPrecio) ? `€/h ${fmtA(t.efPrecio, 'eur')}` : ''].filter(Boolean).join(' · ') || '&nbsp;'}</small>${un === 'ha' && ok(t.haA) ? `<small>${nf(t.haA, 0, 0)} / ${nf(t.haB, 0, 0)} €/ha</small>` : ''}</td></tr>`).join('')}
     </tbody></table>
-    <p class="small" style="margin:6px 0 0">«horas»: lo que ahorras (o pierdes) por hacer menos (o más) horas, al €/h de la base. «€/h»: por pagar la hora más barata (o más cara). La diferencia con el total son tareas anotadas sin horas.</p>` : '<p class="small">Sin tareas en este periodo.</p>'}</section>`;
+    <p class="small" style="margin:6px 0 0">«horas»: lo que ahorras (o pierdes) por hacer menos (o más) horas, al €/h de la base. «€/h»: por pagar la hora más barata (o más cara). La diferencia con el total son tareas anotadas sin horas.${r.tareas.filter((t) => t.parcial).map((t) => ` ${esc(t.tipo)}: no se reparte, porque hay ${[t.sinHB >= 100 ? `${eur0(t.sinHB)} sin horas en la base` : '', t.sinHA >= 100 ? `${eur0(t.sinHA)} sin horas en ${c}` : ''].filter(Boolean).join(' y ')}.`).join('')}</p>` : '<p class="small">Sin tareas en este periodo.</p>'}</section>`;
   // 5 · Aparte
   const ap = r.aparte;
   const b5 = `<section class="vcard"><h3>Fuera del análisis</h3><p class="vsub">Dependen de la cosecha y del contrato; solo para verlos (${r.enCurso ? 'a la misma fecha' : 'campaña completa'})</p>

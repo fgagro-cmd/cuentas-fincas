@@ -490,10 +490,13 @@
       const hB = bCut.reduce((s, A) => s + g(A).h, 0) / n, eB = bCut.reduce((s, A) => s + g(A).eur, 0) / n, eHB = bCut.reduce((s, A) => s + g(A).eurH, 0) / n;
       const pA = ca.h > 0 ? ca.eurH / ca.h : null, pB = hB > 0 ? eHB / hB : null;
       const ahorroEur = eB - ca.eur;
-      const efHoras = pB != null ? (hB - ca.h) * pB : null;               // menos horas que la base, al €/h de la base
-      const efPrecio = pA != null && pB != null ? (pB - pA) * ca.h : null; // €/h más bajo, en las horas de ahora
+      // Si a un lado hay importes sin horas (≥ 100 € y > 5 %), las horas no se pueden comparar: no se reparte el ahorro (v1.4.1)
+      const sinHA = ca.eur - ca.eurH, sinHB = eB - eHB;
+      const parcial = (sinHA >= 100 && sinHA > ca.eur * 0.05) || (sinHB >= 100 && sinHB > eB * 0.05);
+      const efHoras = parcial ? null : pB != null ? (hB - ca.h) * pB : null;               // menos horas que la base, al €/h de la base
+      const efPrecio = parcial ? null : pA != null && pB != null ? (pB - pA) * ca.h : null; // €/h más bajo, en las horas de ahora
       const conHa = unidad === 'ha' && okD;
-      return { tipo: t, hA: ca.h, hB, pA, pB, eurA: ca.eur, eurB: eB, ahorroEur, efHoras, efPrecio, pct: eB ? ahorroEur / eB : null,
+      return { tipo: t, hA: ca.h, hB, pA, pB, eurA: ca.eur, eurB: eB, ahorroEur, efHoras, efPrecio, parcial, sinHA, sinHB, pct: eB ? ahorroEur / eB : null,
         haA: conHa ? ca.eur / dC : null, haB: conHa ? bCut.reduce((s, A, i) => s + g(A).eur / dB[i], 0) / n : null };
     }).sort((x, y) => Math.abs(y.ahorroEur) - Math.abs(x.ahorroEur)) : [];
     // Aparte: arrendamiento y recolección (solo para verlos)
